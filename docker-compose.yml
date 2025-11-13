@@ -1,0 +1,122 @@
+version: '3.8'
+
+services:
+  # PostgreSQL database for metadata
+  postgres:
+    image: postgres:15-alpine
+    container_name: db-sync-postgres
+    environment:
+      POSTGRES_DB: db_sync_metadata
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis for job queue
+  redis:
+    image: redis:7-alpine
+    container_name: db-sync-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Next.js application
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: db-sync-app
+    ports:
+      - "3000:3000"
+    environment:
+      # Application
+      NODE_ENV: production
+      APP_URL: http://localhost:3000
+      PORT: 3000
+
+      # Metadata Database
+      METADATA_DB_HOST: postgres
+      METADATA_DB_PORT: 5432
+      METADATA_DB_NAME: db_sync_metadata
+      METADATA_DB_USER: postgres
+      METADATA_DB_PASSWORD: postgres
+
+      # Redis
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+
+      # Security (Change these in production!)
+      ENCRYPTION_KEY: change-this-32-character-key-1234
+      NEXTAUTH_SECRET: change-this-secret-key-for-auth
+      NEXTAUTH_URL: http://localhost:3000
+
+      # Jobs
+      JOB_CONCURRENCY: 5
+      JOB_MAX_RETRIES: 3
+
+      # Logging
+      LOG_LEVEL: info
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./logs:/app/logs
+    restart: unless-stopped
+
+  # Background workers
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: db-sync-worker
+    command: ["node", "dist/workers/index.js"]
+    environment:
+      NODE_ENV: production
+
+      # Metadata Database
+      METADATA_DB_HOST: postgres
+      METADATA_DB_PORT: 5432
+      METADATA_DB_NAME: db_sync_metadata
+      METADATA_DB_USER: postgres
+      METADATA_DB_PASSWORD: postgres
+
+      # Redis
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+
+      # Security
+      ENCRYPTION_KEY: change-this-32-character-key-1234
+
+      # Jobs
+      JOB_CONCURRENCY: 5
+      JOB_MAX_RETRIES: 3
+
+      # Logging
+      LOG_LEVEL: info
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./logs:/app/logs
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:
